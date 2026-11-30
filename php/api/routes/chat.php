@@ -39,7 +39,7 @@ function chat_to_telegram(array $s, string $text, int $msgId): void
     $admin = env('TELEGRAM_ADMIN_CHAT_ID');
     if (!$admin || !env('TELEGRAM_BOT_TOKEN')) return;
     $head = "💬 {$s['name']} · {$s['phone']}";
-    $tg = tg_send_id($admin, "$head\n\n$text\n\n↩️ Javob berish uchun shu xabarga Reply qiling");
+    $tg = tg_send_id($admin, "$head\n\n$text");
     if ($tg) q('UPDATE chat_messages SET tg_message_id = ? WHERE id = ?', [$tg, $msgId]);
 }
 
@@ -60,7 +60,7 @@ route('POST', '/chat/start', function () {
         $m = chat_add($id, 'user', $first);
         chat_to_telegram($s, $first, (int)$m['id']);
     } else {
-        $tg = tg_send_id((string)env('TELEGRAM_ADMIN_CHAT_ID'), "🆕 Saytda yangi chat: {$name} · {$phone}\n\n↩️ Javob berish uchun shu xabarga Reply qiling");
+        $tg = tg_send_id((string)env('TELEGRAM_ADMIN_CHAT_ID'), "🆕 Saytda yangi chat: {$name} · {$phone}");
         if ($tg) q('INSERT INTO chat_messages (session_id, sender, text, tg_message_id) VALUES (?, \'system\', ?, ?)', [$id, 'Chat boshlandi', $tg]);
     }
     chat_add($id, 'bot', "Rahmat, {$name}! Savolingizni yozing — menejerimiz shu yerda javob beradi. Odatda bir necha daqiqada javob beramiz.");
@@ -191,6 +191,36 @@ function tg_media_label(array $m): string
     return '✉️ Xabar';
 }
 
+/** Mijozning media xabarini admin guruhga yetkazadi: 1) copyMessage + izoh, 2) file_id bilan send*, 3) sarlavha + nusxa */
+function tg_support_media(array $msg, string $chat, int $userMsgId, string $admin, string $head, array $rp): ?array
+{
+    // izoh (caption) qo‘yish mumkin bo‘lgan turlar → bitta xabar
+    $types = ['voice' => ['sendVoice', 'voice'], 'audio' => ['sendAudio', 'audio'], 'photo' => ['sendPhoto', 'photo'], 'video' => ['sendVideo', 'video'], 'animation' => ['sendAnimation', 'animation'], 'document' => ['sendDocument', 'document']];
+    foreach ($types as $k => [$method, $field]) {
+        if (!isset($msg[$k])) continue;
+        $r = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $chat, 'message_id' => $userMsgId, 'caption' => $head] + $rp);
+        if ($r) return $r;
+        $f = $k === 'photo' ? end($msg['photo']) : $msg[$k];
+        $fid = is_array($f) ? (string)($f['file_id'] ?? '') : '';
+        if ($fid !== '') {
+            $r = tg_api($method, ['chat_id' => $admin, $field => $fid, 'caption' => $head] + $rp);
+            if ($r) return $r;
+        }
+        error_log("[shohnoma] support media ($k) guruhga yuborilmadi");
+        return tg_api('sendMessage', ['chat_id' => $admin, 'text' => $head . "\n\n" . tg_media_label($msg) . ' — ⚠️ faylni guruhga yuborib bo‘lmadi'] + $rp);
+    }
+    // izohsiz turlar (dumaloq video, stiker, joylashuv, kontakt): sarlavha + nusxa (nusxaga ham Reply qilsa bo‘ladi)
+    $r = tg_api('sendMessage', ['chat_id' => $admin, 'text' => $head . "\n\n" . tg_media_label($msg)] + $rp);
+    $copy = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $chat, 'message_id' => $userMsgId] + (!empty($r['message_id']) ? ['reply_parameters' => ['message_id' => (int)$r['message_id'], 'allow_sending_without_reply' => true]] : []));
+    if (!empty($copy['message_id'])) {
+        $s = one('SELECT session_id FROM chat_messages WHERE tg_user_msg_id = ? ORDER BY id DESC LIMIT 1', [$userMsgId]);
+        if ($s) q('INSERT INTO chat_messages (session_id, sender, text, tg_message_id, tg_user_msg_id) VALUES (?, \'system\', ?, ?, ?)', [$s['session_id'], 'media', (int)$copy['message_id'], $userMsgId]);
+    } else {
+        error_log('[shohnoma] support media nusxasi guruhga yuborilmadi');
+    }
+    return $r;
+}
+
 /** Botga yozgan mijozning xabari → suhbat (chat_sessions) + admin guruhga (Reply bilan javob beriladi) */
 function tg_support_incoming(array $msg, string $admin): void
 {
@@ -234,14 +264,13 @@ function tg_support_incoming(array $msg, string $admin): void
     $tgId = null;
     if ($admin && env('TELEGRAM_BOT_TOKEN')) {
         if (isset($msg['text'])) {
-            $r = tg_api('sendMessage', ['chat_id' => $admin, 'text' => "🤖 Botda · {$who}\n\n{$text}\n\n↩️ Javob berish uchun shu xabarga Reply qiling", 'disable_web_page_preview' => true] + $rp);
+            $r = tg_api('sendMessage', ['chat_id' => $admin, 'text' => "🤖 Botda · {$who}\n\n{$text}", 'disable_web_page_preview' => true] + $rp);
             $tgId = $r['message_id'] ?? null;
         } else {
-            // rasm/ovoz/fayl: avval sarlavha, keyin xabarning nusxasi (ikkalasiga ham Reply qilsa bo‘ladi)
-            $r = tg_api('sendMessage', ['chat_id' => $admin, 'text' => "🤖 Botda · {$who}\n\n" . tg_media_label($msg) . "\n\n↩️ Javob berish uchun shu xabarga yoki pastdagisiga Reply qiling"] + $rp);
+            // Ovoz/rasm/video/fayl — guruhga xabarning O‘ZI (eshitsa/ko‘rsa bo‘ladi), kim yuborgani izohda; shu xabarga Reply qilinadi
+            $head = "🤖 Botda · {$who}" . (!empty($msg['caption']) ? "\n\n" . mb_substr((string)$msg['caption'], 0, 900) : '');
+            $r = tg_support_media($msg, $chat, $userMsgId, $admin, $head, $rp);
             $tgId = $r['message_id'] ?? null;
-            $copy = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $chat, 'message_id' => $userMsgId]);
-            if (!empty($copy['message_id'])) q('INSERT INTO chat_messages (session_id, sender, text, tg_message_id, tg_user_msg_id) VALUES (?, \'system\', ?, ?, ?)', [$s['id'], 'media', (int)$copy['message_id'], $userMsgId]);
         }
     }
     if ($tgId) q('UPDATE chat_messages SET tg_message_id = ? WHERE id = ?', [(int)$tgId, (int)$m['id']]);
