@@ -18,7 +18,10 @@ function normalize_phone(?string $raw): ?string
 function format_phone(?string $p): string
 {
     if (!$p) return '';
-    $d = preg_replace('/^998/', '', preg_replace('/\D/', '', $p));
+    $all = preg_replace('/\D/', '', $p);
+    // Chet el raqami (Telegram orqali) — «+998» deb buzmaymiz
+    if (strlen($all) > 9 && !str_starts_with($all, '998')) return "+$all";
+    $d = preg_replace('/^998/', '', $all);
     return sprintf('+998 %s %s %s %s', substr($d, 0, 2), substr($d, 2, 3), substr($d, 5, 2), substr($d, 7, 2));
 }
 function admin_phones(): array { return array_values(array_filter(array_map('trim', explode(',', env('ADMIN_PHONES', ''))))); }

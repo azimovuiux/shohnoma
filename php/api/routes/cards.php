@@ -263,7 +263,7 @@ route('GET', '/admin/cards', function () {
     if ($design !== '' && card_design_get($design)) { $where .= ' AND o.template_slug = ?'; $args[] = $design; }
     $qtext = trim((string)($_GET['q'] ?? ''));
     if ($qtext !== '') {
-        $like = '%' . str_replace(['%', '_'], '', $qtext) . '%';
+        $like = like_q($qtext);
         $digits = preg_replace('/\D/', '', $qtext);
         $phoneLike = $digits !== '' ? '%' . $digits . '%' : $like;
         $where .= ' AND (o.code LIKE ? OR c.slug LIKE ? OR c.full_name LIKE ? OR c.email LIKE ? OR c.phone LIKE ? OR u.phone LIKE ?)';

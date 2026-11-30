@@ -10,13 +10,15 @@ import { AdminTitle, Empty, fmtDateTime } from "../shared";
 import { useReloadCounts } from "../AdminShell";
 import { ding } from "@/lib/ding";
 
-type Item = { id: string; name: string; phone: string; telegram?: boolean; tgUsername?: string | null; page: string | null; status: string; unread: number; lastAt: string; lastText: string | null };
+type Item = { id: string; name: string; phone: string; telegram?: boolean; tgUsername?: string | null; phoneSource?: string | null; phoneAsked?: boolean; page: string | null; status: string; unread: number; lastAt: string; lastText: string | null };
 type Msg = { id: number; sender: "user" | "admin" | "bot"; text: string; createdAt: string };
 
 export function AdminChats() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [tg, setTg] = useState<boolean | null>(null);
+  // ?id=… (masalan «Bot foydalanuvchilari»dan «Chatni ochish») — ro‘yxatning oxirgi 200 tasida bo‘lmasa alohida yuklanadi
+  const [extra, setExtra] = useState<Item | null>(null);
   const reloadCounts = useReloadCounts();
 
   const unreadSum = useRef<number | null>(null);
@@ -33,13 +35,23 @@ export function AdminChats() {
   }, []);
 
   useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("id");
+    if (id) {
+      setActive(id);
+      apiGet<{ session: Item }>(`/api/admin/chats/${encodeURIComponent(id)}?after=999999999999`)
+        .then((r) => setExtra({ ...r.session, lastText: null }))
+        .catch(() => setActive(null));
+    }
+  }, []);
+
+  useEffect(() => {
     loadList();
     apiGet<{ configured: boolean }>("/api/admin/telegram/status").then((r) => setTg(r.configured)).catch(() => setTg(false));
     const id = window.setInterval(() => !document.hidden && loadList(), 5000);
     return () => window.clearInterval(id);
   }, [loadList]);
 
-  const current = items?.find((i) => i.id === active) ?? null;
+  const current = items?.find((i) => i.id === active) ?? (extra && extra.id === active ? extra : null);
 
   return (
     <>
@@ -160,7 +172,8 @@ function Thread({ item, onBack, onRead }: { item: Item; onBack: () => void; onRe
                 </a>
               </>
             )}
-            {item.page && <> · {item.page}</>}
+            {item.page && <>{item.phone || item.tgUsername ? " · " : ""}{item.page}</>}
+            {item.telegram && !item.phone && <span className="block">Telefon: — ({item.phoneAsked ? "botda so‘ralgan, kutilmoqda" : "hali so‘ralmagan"})</span>}
             {item.telegram && <span className="block">Javobingiz mijozga Telegram bot orqali yuboriladi.</span>}
           </p>
         </div>
@@ -194,10 +207,10 @@ function Thread({ item, onBack, onRead }: { item: Item; onBack: () => void; onRe
           }}
           rows={2}
           placeholder="Javob yozing… (Enter — yuborish, Shift+Enter — yangi qator)"
-          className="flex-1 resize-none rounded-[14px] border border-line bg-bg-base px-4 py-2.5 t-body-m text-ink outline-none focus:border-maroon/55"
+          className="min-w-0 flex-1 resize-none rounded-[14px] border border-line bg-bg-base px-4 py-2.5 t-body-m text-ink outline-none focus:border-maroon/55"
         />
-        <button type="submit" disabled={busy || !text.trim()} className="btn btn-primary !px-5">
-          <Send2 size={16} /> Yuborish
+        <button type="submit" disabled={busy || !text.trim()} aria-label="Yuborish" className="btn btn-primary shrink-0 !px-4 sm:!px-5">
+          <Send2 size={16} /> <span className="max-sm:sr-only">Yuborish</span>
         </button>
       </form>
     </div>

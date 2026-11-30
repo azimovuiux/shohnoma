@@ -108,10 +108,12 @@ function tg_login_handle(array $msg): bool
             return true;
         }
     }
-    // 3) Oddiy /start yoki /start support — salomlashish (support shu chatda ishlaydi)
+    // 3) Oddiy /start yoki /start support — salomlashish (support shu chatda ishlaydi).
+    //    Telefon noma’lum bo‘lsa — «📱 Telefon raqamni yuborish» tugmasi (kuniga ko‘pi bilan 1 marta)
     if ($text === '/start' || $text === '/start support') {
         $name = trim((string)($from['first_name'] ?? ''));
-        tg_api('sendMessage', ['chat_id' => $chat, 'text' => "Assalomu alaykum" . ($name ? ", $name" : '') . "! 👋 Bu Shohnoma.uz boti.\n\n💬 Savolingiz bo‘lsa — shu yerga yozing (matn, rasm yoki ovozli xabar). Support jamoamiz shu chatda javob beradi.\n\n🔑 Saytga kirish uchun shohnoma.uz/kirish/ sahifasida «Telegram orqali kirish» tugmasini bosing.", 'reply_markup' => ['remove_keyboard' => true]]);
+        [$markup, $ask] = tg_start_phone_markup($from, $chat);
+        tg_api('sendMessage', ['chat_id' => $chat, 'text' => "Assalomu alaykum" . ($name ? ", $name" : '') . "! 👋 Bu Shohnoma.uz boti.\n\n💬 Savolingiz bo‘lsa — shu yerga yozing (matn, rasm yoki ovozli xabar). Support jamoamiz shu chatda javob beradi.\n\n🔑 Saytga kirish uchun shohnoma.uz/kirish/ sahifasida «Telegram orqali kirish» tugmasini bosing." . $ask] + ($markup ? ['reply_markup' => $markup] : []));
         return true;
     }
     return false;
@@ -123,6 +125,10 @@ function tg_login_contact(array $msg, array $from, string $tgId, string $chat): 
     $c = $msg['contact'];
     $r = one("SELECT * FROM tg_logins WHERE tg_user_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at DESC LIMIT 1", [$tgId, gmdate('Y-m-d H:i:s', time() - TG_LOGIN_TTL)]);
     if (!$r) {
+        // Yaqinda (1 soat ichida) kirish boshlangan-u, havola eskirgan bo‘lsa — shuni aytamiz.
+        // Aks holda bu kirish emas: support bot telefonni saqlaydi (yoki boshqa odamning kontaktini guruhga yuboradi).
+        $old = one("SELECT id FROM tg_logins WHERE tg_user_id = ? AND status = 'pending' AND created_at > ? LIMIT 1", [$tgId, gmdate('Y-m-d H:i:s', time() - 3600)]);
+        if (!$old) return false;
         tg_api('sendMessage', ['chat_id' => $chat, 'text' => "Kirish havolasi eskirgan. Saytda «Telegram orqali kirish» tugmasini qayta bosing.", 'reply_markup' => ['remove_keyboard' => true]]);
         return true;
     }
@@ -160,6 +166,9 @@ function tg_login_contact(array $msg, array $from, string $tgId, string $chat): 
         $done = "✅ Tayyor! Saytga qayting — kabinetingiz ochildi.\n\nBuyurtma holati va mehmonlar javoblari haqida shu yerga xabar yuboramiz.";
     }
     q("UPDATE tg_logins SET status = 'approved', user_id = ? WHERE id = ?", [$uid, $r['id']]);
+    // Support suhbati bo‘lsa — telefon (bo‘sh bo‘lsa) va saytdagi hisob bog‘lanadi (admin → Bot foydalanuvchilari)
+    if ($phone) q("UPDATE chat_sessions SET phone_source = IF(phone = '', 'telegram', phone_source), phone = IF(phone = '', ?, phone), user_id = ? WHERE tg_chat_id = ?", [$phone, $uid, $chat]);
+    else q('UPDATE chat_sessions SET user_id = ? WHERE tg_chat_id = ?', [$uid, $chat]);
     tg_api('sendMessage', ['chat_id' => $chat, 'text' => $done, 'reply_markup' => $remove]);
     return true;
 }

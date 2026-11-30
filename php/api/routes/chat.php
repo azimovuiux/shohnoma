@@ -21,7 +21,7 @@ function chat_msg_out(array $m): array
 
 function chat_session_out(array $s): array
 {
-    return ['id' => $s['id'], 'name' => $s['name'], 'phone' => $s['phone'], 'telegram' => !empty($s['tg_chat_id']), 'tgUsername' => $s['tg_username'] ?? null, 'page' => $s['page'], 'status' => $s['status'], 'unread' => (int)$s['unread_admin'], 'createdAt' => iso($s['created_at']), 'lastAt' => iso($s['last_at'])];
+    return ['id' => $s['id'], 'name' => $s['name'], 'phone' => $s['phone'], 'telegram' => !empty($s['tg_chat_id']), 'tgUsername' => $s['tg_username'] ?? null, 'phoneSource' => $s['phone_source'] ?? null, 'phoneAsked' => !empty($s['phone_asked_at']), 'page' => $s['page'], 'status' => $s['status'], 'unread' => (int)$s['unread_admin'], 'createdAt' => iso($s['created_at']), 'lastAt' => iso($s['last_at'])];
 }
 
 function chat_add(string $sid, string $sender, string $text, ?int $tgId = null): array
@@ -243,6 +243,98 @@ function tg_support_media(array $msg, string $chat, int $userMsgId, string $admi
     return $r;
 }
 
+/* ── Bot foydalanuvchisi: profil va telefon raqam ── */
+const TG_PHONE_BTN = '📱 Telefon raqamni yuborish';
+const TG_PHONE_ASK = '📱 Tezroq bog‘lanishimiz uchun pastdagi «' . TG_PHONE_BTN . '» tugmasini bosing (ixtiyoriy).';
+
+function tg_phone_keyboard(): array
+{
+    return ['keyboard' => [[['text' => TG_PHONE_BTN, 'request_contact' => true]]], 'resize_keyboard' => true, 'one_time_keyboard' => true];
+}
+
+/** Saytdagi hisob: avval telegram_id, keyin telefon bo‘yicha */
+function tg_site_user(string $tgUserId, string $phone = ''): ?array
+{
+    $u = $tgUserId !== '' ? one('SELECT id, name, phone FROM users WHERE telegram_id = ?', [$tgUserId]) : null;
+    if (!$u && $phone !== '') $u = one('SELECT id, name, phone FROM users WHERE phone = ?', [$phone]);
+    return $u;
+}
+
+/** Telefon so‘rash vaqti keldimi — so‘nggi 24 soatda so‘ralmagan bo‘lsa (har xabarda bezor qilmaymiz) */
+function tg_phone_ask_due(string $chat, ?array $s): bool
+{
+    if ($s && !empty($s['phone_asked_at']) && strtotime($s['phone_asked_at'] . ' UTC') > time() - 86400) return false;
+    // Suhbat hali yo‘q paytda (/start) so‘ralgan bo‘lsa — rate_hits’da qayd bor
+    return (int)scalar('SELECT COUNT(*) FROM rate_hits WHERE k = ? AND created_at >= ?', ['tg-askphone:' . $chat, gmdate('Y-m-d H:i:s', time() - 86400)]) === 0;
+}
+
+function tg_phone_asked(string $chat, ?array $s): void
+{
+    q('INSERT INTO rate_hits (k, created_at) VALUES (?, ?)', ['tg-askphone:' . $chat, now_utc()]);
+    if ($s) q('UPDATE chat_sessions SET phone_asked_at = UTC_TIMESTAMP() WHERE id = ?', [$s['id']]);
+}
+
+/**
+ * /start (support) javobi uchun: [reply_markup|null, qo‘shimcha matn].
+ * Telefon noma’lum va so‘rash vaqti kelgan bo‘lsa — «📱 Telefon raqamni yuborish» tugmasi;
+ * telefon ma’lum bo‘lsa — klaviatura olib tashlanadi; bugun so‘ralgan bo‘lsa — tegilmaydi.
+ */
+function tg_start_phone_markup(array $from, string $chat): array
+{
+    $s = one('SELECT * FROM chat_sessions WHERE tg_chat_id = ?', [$chat]);
+    $known = ($s['phone'] ?? '') !== '' || (string)(tg_site_user((string)($from['id'] ?? ''))['phone'] ?? '') !== '';
+    if ($known) return [['remove_keyboard' => true], ''];
+    if (!tg_phone_ask_due($chat, $s)) return [null, ''];
+    tg_phone_asked($chat, $s);
+    return [tg_phone_keyboard(), "\n\n" . TG_PHONE_ASK];
+}
+
+/** Har bir xabarda: ism, username, til va h.k. yangilanadi; telefon bo‘sh bo‘lsa — saytdagi hisobdan olinadi */
+function tg_profile_sync(array $s, array $from): array
+{
+    $tgUserId = (string)($from['id'] ?? '');
+    $first = mb_substr(trim((string)($from['first_name'] ?? '')), 0, 64);
+    $last = mb_substr(trim((string)($from['last_name'] ?? '')), 0, 64);
+    $f = [
+        'name' => mb_substr(trim("$first $last") ?: 'Telegram foydalanuvchi', 0, 80),
+        'tg_username' => !empty($from['username']) ? mb_substr((string)$from['username'], 0, 64) : null,
+        'tg_user_id' => $tgUserId !== '' ? $tgUserId : ($s['tg_user_id'] ?? null),
+        'tg_first_name' => $first !== '' ? $first : null,
+        'tg_last_name' => $last !== '' ? $last : null,
+        'tg_lang' => !empty($from['language_code']) ? mb_substr((string)$from['language_code'], 0, 16) : ($s['tg_lang'] ?? null),
+    ];
+    if ($s['phone'] === '' || empty($s['user_id'])) {
+        $u = tg_site_user($tgUserId, $s['phone']);
+        if ($u && empty($s['user_id'])) $f['user_id'] = $u['id'];
+        if ($u && $s['phone'] === '' && !empty($u['phone'])) $f += ['phone' => $u['phone'], 'phone_source' => 'site'];
+    }
+    $changed = array_filter($f, fn($v, $k) => ($s[$k] ?? null) !== $v, ARRAY_FILTER_USE_BOTH);
+    if ($changed) {
+        q('UPDATE chat_sessions SET ' . implode(', ', array_map(fn($k) => "`$k` = ?", array_keys($changed))) . ' WHERE id = ?', [...array_values($changed), $s['id']]);
+        $s = array_merge($s, $changed);
+    }
+    return $s;
+}
+
+/** Mijoz o‘z kontaktini yubordi → telefon saqlanadi, guruhga qisqa xabar (kontaktning o‘zi qayta yuborilmaydi) */
+function tg_support_contact(array $s, array $msg, string $phone, string $admin): void
+{
+    $chat = (string)$msg['chat']['id'];
+    $u = tg_site_user((string)($s['tg_user_id'] ?? ''), $phone);
+    q('UPDATE chat_sessions SET phone = ?, phone_source = \'telegram\', user_id = COALESCE(user_id, ?) WHERE id = ?', [$phone, $u['id'] ?? null, $s['id']]);
+    // Guruhda shu mijozning oxirgi xabariga reply bo‘lib boradi
+    $head = one("SELECT tg_message_id FROM chat_messages WHERE session_id = ? AND sender = 'user' AND tg_message_id IS NOT NULL ORDER BY id DESC LIMIT 1", [$s['id']]);
+    $m = chat_add($s['id'], 'user', "📱 Telefon raqamini yubordi: $phone");
+    q('UPDATE chat_messages SET tg_user_msg_id = ? WHERE id = ?', [(int)$msg['message_id'], (int)$m['id']]);
+    tg_api('sendMessage', ['chat_id' => $chat, 'text' => 'Rahmat! Raqamingiz saqlandi ✅', 'reply_markup' => ['remove_keyboard' => true]]);
+    if ($admin && env('TELEGRAM_BOT_TOKEN')) {
+        $who = $s['name'] . (!empty($s['tg_username']) ? " (@{$s['tg_username']})" : '');
+        $rp = $head ? ['reply_parameters' => ['message_id' => (int)$head['tg_message_id'], 'allow_sending_without_reply' => true]] : [];
+        $r = tg_api('sendMessage', ['chat_id' => $admin, 'text' => "📱 {$who} telefon raqamini yubordi: {$phone}"] + $rp);
+        if (!empty($r['message_id'])) q('UPDATE chat_messages SET tg_message_id = ? WHERE id = ?', [(int)$r['message_id'], (int)$m['id']]);
+    }
+}
+
 /** Botga yozgan mijozning xabari → suhbat (chat_sessions) + admin guruhga (Reply bilan javob beriladi) */
 function tg_support_incoming(array $msg, string $admin): void
 {
@@ -254,21 +346,29 @@ function tg_support_incoming(array $msg, string $admin): void
         return;
     }
     if (rate_limited('tg-support:' . $chat, 40, 600)) return;
-    $name = mb_substr(trim(($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? '')) ?: 'Telegram foydalanuvchi', 0, 80);
-    $username = !empty($from['username']) ? mb_substr((string)$from['username'], 0, 64) : null;
     $s = one('SELECT * FROM chat_sessions WHERE tg_chat_id = ?', [$chat]);
     $fresh = false;
     if (!$s) {
-        // Saytda Telegram orqali kirgan foydalanuvchi bo‘lsa — telefon raqami ham ko‘rinadi
-        $u = one('SELECT phone FROM users WHERE telegram_id = ?', [(string)($from['id'] ?? '')]);
         $id = new_id();
-        q('INSERT INTO chat_sessions (id, token_hash, name, phone, page, tg_chat_id, tg_username) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$id, hash('sha256', 'tg:' . $chat . ':' . new_token()), $name, (string)($u['phone'] ?? ''), 'Telegram bot', $chat, $username]);
+        q('INSERT INTO chat_sessions (id, token_hash, name, page, tg_chat_id) VALUES (?, ?, ?, ?, ?)',
+            [$id, hash('sha256', 'tg:' . $chat . ':' . new_token()), 'Telegram foydalanuvchi', 'Telegram bot', $chat]);
+        // /start paytida (suhbat yo‘q edi) telefon so‘ralgan bo‘lsa — admin panelda «so‘ralgan» ko‘rinsin
+        if (!tg_phone_ask_due($chat, null)) q('UPDATE chat_sessions SET phone_asked_at = UTC_TIMESTAMP() WHERE id = ?', [$id]);
         $s = one('SELECT * FROM chat_sessions WHERE id = ?', [$id]);
         $fresh = true;
-    } elseif ($s['name'] !== $name || $s['tg_username'] !== $username) {
-        q('UPDATE chat_sessions SET name = ?, tg_username = ? WHERE id = ?', [$name, $username, $s['id']]);
     }
+    // Profil (ism, username, til) har xabarda yangilanadi; saytda Telegram orqali kirgan bo‘lsa — telefon ham
+    $s = tg_profile_sync($s, $from);
+    $name = $s['name'];
+    $username = $s['tg_username'];
+
+    // O‘z kontakti («📱 Telefon raqamni yuborish» tugmasi) — telefon saqlanadi. Boshqa odamning kontakti — oddiy media.
+    $c = $msg['contact'] ?? null;
+    if ($c && (string)($c['user_id'] ?? '') !== '' && (string)$c['user_id'] === (string)($from['id'] ?? '') && ($phone = tg_phone($c['phone_number'] ?? ''))) {
+        tg_support_contact($s, $msg, $phone, $admin);
+        return;
+    }
+
     $stored = $text !== '' ? mb_substr($text, 0, 2000) : tg_media_label($msg);
     $quiet = !$fresh && (int)(one("SELECT COUNT(*) AS n FROM chat_messages WHERE session_id = ? AND sender = 'user' AND created_at > ?", [$s['id'], gmdate('Y-m-d H:i:s', time() - 3600)])['n'] ?? 0) > 0;
     $m = chat_add($s['id'], 'user', $stored);
@@ -296,9 +396,19 @@ function tg_support_incoming(array $msg, string $admin): void
         }
     }
     if ($tgId) q('UPDATE chat_messages SET tg_message_id = ? WHERE id = ?', [(int)$tgId, (int)$m['id']]);
-    // Birinchi xabarga (yoki 1 soat jim turgandan keyin) qisqa javob — mijoz xabari yetganini bilsin
-    if (!$quiet) tg_api('sendMessage', ['chat_id' => $chat, 'text' => 'Xabaringiz qabul qilindi ✅ Support jamoamiz shu chatda javob beradi (odatda bir necha daqiqada, ish vaqtida).']);
+    // Birinchi xabarga (yoki 1 soat jim turgandan keyin) qisqa javob — mijoz xabari yetganini bilsin.
+    // Telefon noma’lum bo‘lsa — javobda «📱 Telefon raqamni yuborish» tugmasi (kuniga ko‘pi bilan 1 marta)
+    $ask = $s['phone'] === '' && tg_phone_ask_due($chat, $s);
+    if (!$quiet || $ask) {
+        $p = ['chat_id' => $chat, 'text' => trim((!$quiet ? 'Xabaringiz qabul qilindi ✅ Support jamoamiz shu chatda javob beradi (odatda bir necha daqiqada, ish vaqtida).' : '') . ($ask ? "\n\n" . TG_PHONE_ASK : ''))];
+        if ($ask) {
+            $p['reply_markup'] = tg_phone_keyboard();
+            tg_phone_asked($chat, $s);
+        }
+        tg_api('sendMessage', $p);
+    }
 }
+
 
 /** Admin: Telegram webhookni ulash (bot token sozlangan bo‘lsa) */
 route('POST', '/admin/telegram/setup', function () {

@@ -17,6 +17,7 @@ export function AdminNav({ counts }: { counts: { p2p: number; briefs: number; le
     { href: "/admin/chegirmalar/", label: "Chegirmalar", n: 0 },
     { href: "/admin/briflar/", label: "Briflar", n: counts.briefs },
     { href: "/admin/chatlar/", label: "Chatlar", n: counts.chats },
+    { href: "/admin/bot-foydalanuvchilar/", label: "Bot foydalanuvchilari", n: 0 },
     { href: "/admin/xabarlar/", label: "Xabarlar", n: counts.leads },
     { href: "/admin/tolov-sozlamalari/", label: "To‘lov sozlamalari", n: 0 },
     { href: "/admin/sozlamalar/", label: "Sozlamalar", n: 0 },

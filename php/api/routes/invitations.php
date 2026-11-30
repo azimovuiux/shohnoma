@@ -32,7 +32,7 @@ route('GET', '/invitations/:id/responses', function ($p) {
     $where = 'invitation_id = ?';
     $args = [$i['id']];
     if (in_array($status, ['coming', 'maybe', 'not_coming'], true)) { $where .= ' AND status = ?'; $args[] = $status; }
-    if ($qtext !== '') { $where .= ' AND name LIKE ?'; $args[] = '%' . str_replace(['%', '_'], '', $qtext) . '%'; }
+    if ($qtext !== '') { $where .= ' AND name LIKE ?'; $args[] = like_q($qtext); }
     $total = (int)scalar("SELECT COUNT(*) FROM guest_responses WHERE $where", $args);
     $offset = ($page - 1) * $per;
     $list = array_map('guest_out', all("SELECT * FROM guest_responses WHERE $where ORDER BY created_at DESC LIMIT $per OFFSET $offset", $args));

@@ -69,7 +69,7 @@ route('GET', '/admin/users', function () {
     if ($role === 'customers') $where .= " AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id AND o.status IN ('paid','active'))";
     $qtext = trim((string)($_GET['q'] ?? ''));
     if ($qtext !== '') {
-        $like = '%' . str_replace(['%', '_'], '', $qtext) . '%';
+        $like = like_q($qtext);
         $digits = preg_replace('/\D/', '', $qtext);
         $where .= ' AND (u.name LIKE ? OR u.telegram_user LIKE ? OR u.login LIKE ? OR u.phone LIKE ?)';
         array_push($args, $like, $like, $like, $digits !== '' ? "%$digits%" : $like);

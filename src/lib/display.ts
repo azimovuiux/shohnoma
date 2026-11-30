@@ -33,7 +33,10 @@ export function daysUntil(local: string | null | undefined) {
 
 export function formatPhoneDisplay(p: string | null | undefined) {
   if (!p) return "";
-  const d = p.replace(/\D/g, "").replace(/^998/, "");
+  const all = p.replace(/\D/g, "");
+  // Chet el raqami (Telegram orqali kelgan bo‘lishi mumkin) — «+998» deb buzmaymiz
+  if (all.length > 9 && !all.startsWith("998")) return `+${all}`;
+  const d = all.replace(/^998/, "");
   return `+998 ${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 7)} ${d.slice(7, 9)}`;
 }
 

@@ -75,7 +75,7 @@ route('GET', '/admin/orders', function () {
     if ($tpl !== '' && preg_match('/^[a-z0-9-]{2,80}$/', $tpl)) { $where .= ' AND o.template_slug = ?'; $args[] = $tpl; }
     $qtext = trim((string)($_GET['q'] ?? ''));
     if ($qtext !== '') {
-        $like = '%' . str_replace(['%', '_'], '', $qtext) . '%';
+        $like = like_q($qtext);
         $digits = preg_replace('/\D/', '', $qtext);
         $where .= ' AND (o.code LIKE ? OR i.slug LIKE ? OR i.person_a LIKE ? OR i.person_b LIKE ? OR i.contact_phone LIKE ? OR u.phone LIKE ?)';
         $phoneLike = $digits !== '' ? '%' . $digits . '%' : $like;

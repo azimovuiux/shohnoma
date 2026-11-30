@@ -166,4 +166,6 @@ function rate_limited(string $key, int $max = 5, int $windowSec = 600): bool
     return $n >= $max;
 }
 
+/** LIKE qidiruvi uchun: «%» va «_» oddiy belgi sifatida qidiriladi (masalan @ali_vali) — '%…%' qaytaradi */
+function like_q(string $s): string { return '%' . addcslashes($s, '\\%_') . '%'; }
 function str_in(mixed $v, int $max = 1000): string { return mb_substr(trim((string)($v ?? '')), 0, $max); }
