@@ -166,6 +166,21 @@ function tg_webhook_handle(array $u): void
     if (!$orig) json_out(['ok' => true]); // boshqa xabarga reply (guruhdagi oddiy suhbat) — e’tiborsiz
     $s = one('SELECT * FROM chat_sessions WHERE id = ?', [$orig['session_id']]);
     if (!$s) json_out(['ok' => true]);
+    // «/audio» (yoki /fayl, /media) — mijozning shu xabaridagi ovoz/rasm/faylni guruhga qayta yuborish (eski xabarlar uchun ham)
+    if (!empty($s['tg_chat_id']) && in_array(mb_strtolower(preg_replace('/@\S+$/', '', $text)), ['/audio', '/fayl', '/media'], true)) {
+        $uid = (int)($orig['tg_user_msg_id'] ?? 0);
+        $who = $s['name'] . (!empty($s['tg_username']) ? " (@{$s['tg_username']})" : '');
+        $r = null;
+        if ($uid && $orig['sender'] !== 'admin') {
+            $rp = ['reply_parameters' => ['message_id' => $replyTo, 'allow_sending_without_reply' => true]];
+            $r = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid, 'caption' => "🤖 Botda · {$who}"] + $rp)
+                ?? tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid] + $rp)
+                ?? tg_api('forwardMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid]);
+            if (!empty($r['message_id'])) q('INSERT INTO chat_messages (session_id, sender, text, tg_message_id, tg_user_msg_id) VALUES (?, \'system\', ?, ?, ?)', [$s['id'], 'media', (int)$r['message_id'], $uid]);
+        }
+        if (!$r) tg_send($admin, '⚠️ Bu xabarni qayta yuborib bo‘lmadi — mijoz uni o‘chirgan yoki botni bloklagan bo‘lishi mumkin. Mijozdan qayta yuborishni so‘rang.');
+        json_out(['ok' => true]);
+    }
     if (!empty($s['tg_chat_id'])) {
         // Telegram mijozi: javob botdan mijozga boradi (matn yoki rasm/ovoz/fayl — nusxa)
         // mijoz chatida ham o‘sha xabariga reply bo‘lib boradi (agar u xabar mijozniki yoki botniki bo‘lsa)
