@@ -74,7 +74,8 @@ function tg_api(string $method, array $params): ?array
     ]);
     $d = json_decode($res, true);
     if ($code !== 200 || empty($d['ok'])) {
-        error_log("[shohnoma] telegram $method: " . ($d['description'] ?? "HTTP $code"));
+        $GLOBALS['TG_LAST_ERROR'] = (string)($d['description'] ?? "HTTP $code");
+        error_log("[shohnoma] telegram $method: " . $GLOBALS['TG_LAST_ERROR']);
         return null;
     }
     // setWebhook/deleteMessage kabi metodlar `result: true` qaytaradi — massivga aylantiramiz (strict_types TypeError bermasin)

@@ -169,16 +169,23 @@ function tg_webhook_handle(array $u): void
     // «/audio» (yoki /fayl, /media) — mijozning shu xabaridagi ovoz/rasm/faylni guruhga qayta yuborish (eski xabarlar uchun ham)
     if (!empty($s['tg_chat_id']) && in_array(mb_strtolower(preg_replace('/@\S+$/', '', $text)), ['/audio', '/fayl', '/media'], true)) {
         $uid = (int)($orig['tg_user_msg_id'] ?? 0);
-        $who = $s['name'] . (!empty($s['tg_username']) ? " (@{$s['tg_username']})" : '');
         $r = null;
+        $errs = [];
         if ($uid && $orig['sender'] !== 'admin') {
-            $rp = ['reply_parameters' => ['message_id' => $replyTo, 'allow_sending_without_reply' => true]];
-            $r = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid, 'caption' => "🤖 Botda · {$who}"] + $rp)
-                ?? tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid] + $rp)
-                ?? tg_api('forwardMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid]);
+            // forwardMessage — mijoz yuborgan xabarning aynan o‘zi (turi ham ko‘rinadi); bo‘lmasa nusxa
+            $r = tg_api('forwardMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid]);
+            if (!$r) $errs[] = 'forward: ' . ($GLOBALS['TG_LAST_ERROR'] ?? '?');
+            if (!$r) {
+                $rp = ['reply_parameters' => ['message_id' => $replyTo, 'allow_sending_without_reply' => true]];
+                $r = tg_api('copyMessage', ['chat_id' => $admin, 'from_chat_id' => $s['tg_chat_id'], 'message_id' => $uid] + $rp);
+                if (!$r) $errs[] = 'copy: ' . ($GLOBALS['TG_LAST_ERROR'] ?? '?');
+            }
             if (!empty($r['message_id'])) q('INSERT INTO chat_messages (session_id, sender, text, tg_message_id, tg_user_msg_id) VALUES (?, \'system\', ?, ?, ?)', [$s['id'], 'media', (int)$r['message_id'], $uid]);
+            if ($r && isset($r['text'])) tg_send($admin, "ℹ️ Mijozning bu xabari ovoz/fayl emas, oddiy matn ekan: «" . mb_substr((string)$r['text'], 0, 300) . "»");
+        } else {
+            $errs[] = 'bu xabar mijozning Telegram xabariga bog‘lanmagan';
         }
-        if (!$r) tg_send($admin, '⚠️ Bu xabarni qayta yuborib bo‘lmadi — mijoz uni o‘chirgan yoki botni bloklagan bo‘lishi mumkin. Mijozdan qayta yuborishni so‘rang.');
+        if (!$r) tg_send($admin, "⚠️ Bu xabarni qayta yuborib bo‘lmadi (" . implode('; ', $errs) . "). Mijoz uni o‘chirgan yoki botni bloklagan bo‘lishi mumkin — qayta yuborishni so‘rang.");
         json_out(['ok' => true]);
     }
     if (!empty($s['tg_chat_id'])) {
