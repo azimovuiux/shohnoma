@@ -270,7 +270,7 @@ function mark_order_paid(string $orderId, string $provider, ?string $paymentId =
         notify_user($owner['telegram_id'] ?? null, "✅ To‘lov qabul qilindi. $text");
         $t = template_get($b['order']['template_slug']);
         notify_admin(sprintf("💳 To‘lov: %s · %s · %s\n%s · %s\n%s\n%s", $b['order']['code'], format_price((int)$b['order']['amount']), strtoupper($provider),
-            $t['name'] ?? $b['order']['template_slug'], ceremony_label($inv['ceremony']), format_phone($phone), $link));
+            $t['name'] ?? $b['order']['template_slug'], ceremony_label($inv['ceremony']), format_phone($phone), $link), 'paid');
     } catch (Throwable $e) {
         error_log('[mark_order_paid notify] ' . $e->getMessage());
     }
@@ -294,4 +294,58 @@ function invitation_stats(string $invitationId): array
     // coming/maybe/notComing — kishilar soni; responsesBy — javoblar soni (filtr chiplari uchun)
     return ['coming' => $c, 'maybe' => $m, 'notComing' => $n, 'total' => $c + $m + $n, 'responses' => $responses,
         'responsesBy' => ['coming' => $cnt['coming'] ?? 0, 'maybe' => $cnt['maybe'] ?? 0, 'notComing' => $cnt['not_coming'] ?? 0]];
+}
+
+/* ── Support guruhiga (mavzular sozlangan bo‘lsa) buyurtma haqida xabarlar ── */
+const ORDER_STATUS_LABEL = ['draft' => 'Qoralama', 'pending_payment' => 'To‘lov kutilmoqda', 'payment_processing' => 'To‘lov jarayonida', 'p2p_review' => 'Chek tekshirilmoqda',
+    'p2p_rejected' => 'Chek rad etilgan', 'payment_failed' => 'To‘lov o‘tmadi', 'paid' => 'To‘langan', 'active' => 'Faol', 'archived' => 'Arxiv'];
+
+/** Buyurtma uchun qisqa ma’lumot: [mavzu kaliti, sarlavha qatorlari, mijoz, admin havolasi] */
+function order_tg_brief(array $o): array
+{
+    $owner = $o['user_id'] ? one('SELECT name, phone, telegram_user FROM users WHERE id = ?', [$o['user_id']]) : null;
+    if (is_card_order($o)) {
+        $c = one('SELECT full_name, phone FROM cards WHERE order_id = ?', [$o['id']]);
+        $d = card_design_get((string)$o['template_slug']);
+        $lines = ['Vizitka: ' . ($d['name'] ?? $o['template_slug']) . ' · ' . (($c['full_name'] ?? '') ?: '—')];
+        $phone = $owner['phone'] ?? $c['phone'] ?? null;
+        $topic = 'vizitka';
+        $link = site_url() . "/admin/vizitkalar/b/?id={$o['id']}";
+    } else {
+        $i = one('SELECT ceremony, person_a, person_b, date, contact_phone FROM invitations WHERE order_id = ?', [$o['id']]);
+        $t = template_get((string)$o['template_slug']);
+        $names = implode(' & ', array_filter([$i['person_a'] ?? '', $i['person_b'] ?? '']));
+        $lines = ['Shablon: ' . ($t['name'] ?? $o['template_slug']) . ' · ' . ceremony_label($i['ceremony'] ?? null) . ($names !== '' ? " · $names" : '') . (!empty($i['date']) ? ' · ' . $i['date'] : '')];
+        $phone = $owner['phone'] ?? $i['contact_phone'] ?? null;
+        $topic = 'orders';
+        $link = site_url() . "/admin/buyurtmalar/b/?id={$o['id']}";
+    }
+    $who = trim(($owner['name'] ?? '') . ($phone ? ' · ' . format_phone($phone) : '') . (!empty($owner['telegram_user']) ? ' · ' . $owner['telegram_user'] : ''), ' ·');
+    return [$topic, $lines, $who !== '' ? $who : '—', $link];
+}
+
+/** «🛒 Yangi buyurtma» — buyurtma qoralamadan birinchi marta to‘lovga o‘tganda (bir marta) */
+function order_notify_new(string $orderId, string $provider): void
+{
+    try {
+        if (!tg_topics_on() || !($o = one('SELECT * FROM orders WHERE id = ?', [$orderId]))) return;
+        [$topic, $lines, $who, $link] = order_tg_brief($o);
+        $promo = !empty($o['promo_code']) ? "\nPromokod: {$o['promo_code']}" . ((int)$o['promo_discount'] ? ' (−' . format_price((int)$o['promo_discount']) . ')' : '') : '';
+        notify_topic($topic, "🛒 Yangi buyurtma" . ($topic === 'vizitka' ? ' (vizitka)' : '') . ": {$o['code']} · " . format_price((int)$o['amount'])
+            . "\n" . implode("\n", $lines) . "\nMijoz: $who\nTo‘lov: " . (PROVIDER_LABEL[$provider] ?? $provider) . ' — to‘lov sahifasiga o‘tdi' . $promo . "\n$link");
+    } catch (Throwable $e) {
+        error_log('[order_notify_new] ' . $e->getMessage());
+    }
+}
+
+/** Boshqa buyurtma hodisalari (admin holatni o‘zgartirdi, o‘chirdi, to‘lov o‘tmadi…) — $topic: null → buyurtma turiga qarab orders/vizitka */
+function order_notify(array $o, string $title, ?string $topic = null): void
+{
+    try {
+        if (!tg_topics_on()) return;
+        [$t, $lines, $who, $link] = order_tg_brief($o);
+        notify_topic($topic ?? $t, "$title\n" . implode("\n", $lines) . "\nMijoz: $who\n$link");
+    } catch (Throwable $e) {
+        error_log('[order_notify] ' . $e->getMessage());
+    }
 }

@@ -47,7 +47,10 @@ function start_payment(array $order, string $provider): string
     $returnUrl = site_url() . (is_card_order($order) ? '/vizitka' : '') . "/buyurtma/$id/tolov/jarayonda/?usul=$provider";
     if ($provider === 'rahmat') {
         $url = rahmat_start($order, $returnUrl); // xato bo‘lsa — buyurtma holati o‘zgarmaydi
+        // Qoralamadan birinchi marta to‘lovga o‘tdi — support guruhiga «🛒 Yangi buyurtma» (bir marta)
+        $first = q("UPDATE orders SET status = 'payment_processing' WHERE id = ? AND status = 'draft'", [$id])->rowCount() === 1;
         q("UPDATE orders SET status = 'payment_processing' WHERE id = ?", [$id]);
+        if ($first) order_notify_new($id, $provider);
         return $url;
     }
     fail('Bu to‘lov usuli hozircha mavjud emas', 422);

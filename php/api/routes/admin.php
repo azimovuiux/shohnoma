@@ -111,7 +111,7 @@ route('GET', '/admin/orders/:id', function ($p) {
 });
 
 route('PATCH', '/admin/orders/:id', function ($p) {
-    require_admin();
+    $me = require_admin();
     $b = body();
     // Fon musiqasini yoqish/o‘chirish (admin buyurtmalar ro‘yxatidan)
     if (array_key_exists('musicEnabled', $b)) {
@@ -147,12 +147,16 @@ route('PATCH', '/admin/orders/:id', function ($p) {
         json_out(['ok' => true]);
     }
     q('UPDATE orders SET status = ? WHERE id = ?', [$status, $o['id']]);
+    if ($status !== $o['status'])
+        order_notify($o, "🛠 Holat o‘zgartirildi: {$o['code']} · " . (ORDER_STATUS_LABEL[$o['status']] ?? $o['status']) . ' → ' . (ORDER_STATUS_LABEL[$status] ?? $status) . ' (admin: ' . ($me['name'] ?: format_phone($me['phone'])) . ')');
     json_out(['ok' => true]);
 });
 
 route('DELETE', '/admin/orders/:id', function ($p) {
-    require_admin();
-    $o = one('SELECT id FROM orders WHERE id = ?', [$p['id']]) ?? fail('Buyurtma topilmadi', 404);
+    $me = require_admin();
+    $o = one('SELECT * FROM orders WHERE id = ?', [$p['id']]) ?? fail('Buyurtma topilmadi', 404);
+    // o‘chirishdan oldin (keyin ma’lumot qolmaydi); qoralamalar haqida yozmaymiz
+    if ($o['status'] !== 'draft') order_notify($o, "🗑 Buyurtma o‘chirildi: {$o['code']} · " . (ORDER_STATUS_LABEL[$o['status']] ?? $o['status']) . ' (admin: ' . ($me['name'] ?: format_phone($me['phone'])) . ')');
     order_purge($o['id']);
     json_out(['ok' => true]);
 });
@@ -185,6 +189,7 @@ route('POST', '/admin/payments/:id', function ($p) {
         $owner = $o['user_id'] ? one('SELECT * FROM users WHERE id = ?', [$o['user_id']]) : null;
         $phone = $owner['phone'] ?? $i['contact_phone'] ?? (is_card_order($o) ? scalar('SELECT phone FROM cards WHERE order_id = ?', [$o['id']]) : null) ?: null;
         notif_add($o['user_id'], $i['id'] ?? null, 'pay_reject', $pay['id'], ['code' => $o['code'], 'reason' => $reason]);
+        order_notify($o, "❌ Chek rad etildi: {$o['code']} · " . format_price((int)$pay['amount']) . "\nSabab: $reason (admin: " . ($admin['name'] ?: format_phone($admin['phone'])) . ')', 'pay_requests');
         $text = "Shohnoma: {$o['code']} bo‘yicha chek qabul qilinmadi: $reason";
         try {
             if ($phone) send_sms($phone, $text);

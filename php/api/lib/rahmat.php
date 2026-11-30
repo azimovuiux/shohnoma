@@ -55,6 +55,7 @@ function rahmat_start(array $order, string $returnUrl): string
     [$http, $data, $err] = rahmat_request('POST', '/payments', $body);
     if ($err || empty($data['id']) || empty($data['checkout_url'])) {
         error_log('[rahmat] create ' . $order['code'] . ': HTTP ' . $http . ' ' . json_encode($err, JSON_UNESCAPED_UNICODE));
+        notify_system("Rahmat to‘lov sahifasi ochilmadi: {$order['code']} · HTTP $http " . mb_substr((string)json_encode($err, JSON_UNESCAPED_UNICODE), 0, 300), 'rahmat-create:' . $http);
         fail('Rahmat to‘lov sahifasi ochilmadi. Birozdan so‘ng qayta urinib ko‘ring yoki boshqa usulni tanlang.', 502);
     }
     $ext = (string)$data['id'];
@@ -90,13 +91,15 @@ function rahmat_apply(array $p): array
             q("UPDATE payments SET status = 'paid', paid_at = COALESCE(paid_at, UTC_TIMESTAMP()) WHERE id = ?", [$pay['id']]);
         }
         if ($status !== 'success') {
-            try { notify_admin("↩️ Rahmat: №{$o['code']} bo‘yicha pul qaytarildi (" . number_format((int)($p['refunded_amount'] ?? 0) / 100, 0, '', ' ') . " so‘m). Buyurtma holatini admin panelda tekshiring."); } catch (Throwable) {}
+            try { notify_admin("↩️ Rahmat: №{$o['code']} bo‘yicha pul qaytarildi (" . number_format((int)($p['refunded_amount'] ?? 0) / 100, 0, '', ' ') . " so‘m). Buyurtma holatini admin panelda tekshiring.", 'paid'); } catch (Throwable) {}
         }
         return [true, ''];
     }
     if ($status === 'failed' || $status === 'cancelled') {
         if ($pay['status'] !== 'paid') {
             q('UPDATE payments SET status = ? WHERE id = ?', [$status === 'failed' ? 'failed' : 'cancelled', $pay['id']]);
+            if ($status === 'failed' && $pay['status'] !== 'failed')
+                order_notify($o, "⚠️ To‘lov o‘tmadi: {$o['code']} · " . format_price((int)$pay['amount']) . ' (Rahmat' . (!empty($p['error_message']) ? ': ' . mb_substr((string)$p['error_message'], 0, 200) : '') . ')', 'pay_requests');
             // faqat shu to‘lov kutilayotgan bo‘lsa — buyurtma qayta to‘lov holatiga
             $latest = latest_payment($o['id']);
             if ($o['status'] === 'payment_processing' && $latest && $latest['id'] === $pay['id'])

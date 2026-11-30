@@ -27,6 +27,7 @@ function settings_out(): array
         'webhookOk' => $info !== null && ($info['url'] ?? '') === $hook,
         'webhookError' => $recentError ? ($info['last_error_message'] ?? null) : null,
         'pending' => (int)($info['pending_update_count'] ?? 0),
+        'topics' => tg_topics_status(),
     ]];
 }
 
@@ -105,6 +106,7 @@ function tg_admin_link_handle(array $msg): bool
     setting_set('TELEGRAM_ADMIN_CHAT_ID', $chat);
     setting_set('TG_ADMIN_LINK', null);
     $where = ($msg['chat']['type'] ?? '') === 'private' ? 'shu chatga' : 'shu guruhga';
-    tg_api('sendMessage', ['chat_id' => $chat, 'text' => "✅ Ulandi! Endi $where keladi:\n• saytdagi chat xabarlari (javob uchun — xabarga Reply qiling)\n• yangi buyurtmalar va to‘lovlar\n• briflar va murojaatlar"]);
+    $topics = ($msg['chat']['type'] ?? '') === 'private' ? '' : "\n\n💡 Guruhda «Mavzular» (Topics) yoqilsa va bot admin qilinsa (Manage topics, Pin, Delete), Admin → Sozlamalar → Telegram → «Mavzularni sozlash» tugmasini bosing: har mijozga alohida mavzu, buyurtmalar va to‘lovlar — o‘z mavzularida.";
+    tg_api('sendMessage', ['chat_id' => $chat, 'text' => "✅ Ulandi! Endi $where keladi:\n• saytdagi chat xabarlari (javob uchun — xabarga Reply qiling)\n• yangi buyurtmalar va to‘lovlar\n• briflar va murojaatlar" . $topics]);
     return true;
 }

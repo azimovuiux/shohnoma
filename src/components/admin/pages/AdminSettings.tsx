@@ -10,9 +10,15 @@ import { AdminError, AdminLoading, AdminTitle } from "../shared";
 import { AdminSocialCard } from "../AdminSocialCard";
 
 type Item = { set: boolean; value?: string | null; hint?: string | null; source: "admin" | "env" | null };
+type Topics = {
+  configured: boolean;
+  group: boolean;
+  items: { key: string; name: string; threadId: number | null; link: string | null }[];
+  customers: number;
+};
 type Resp = {
   settings: Record<string, Item>;
-  telegram: { bot: string | null; adminLinked: boolean; adminChatIsGroup?: boolean; webhook: string; webhookOk?: boolean; webhookError?: string | null };
+  telegram: { bot: string | null; adminLinked: boolean; adminChatIsGroup?: boolean; webhook: string; webhookOk?: boolean; webhookError?: string | null; topics?: Topics };
 };
 
 function Card({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
@@ -116,7 +122,10 @@ export function AdminSettings({ section = "general" }: { section?: "general" | "
       </div>
       <div className="grid gap-6 xl:grid-cols-2">
         <TelegramCard data={data} save={save} reload={load} />
-        <div className="flex flex-col gap-6">{ga}</div>
+        <div className="flex flex-col gap-6">
+          {data.settings.TELEGRAM_BOT_TOKEN?.set && data.telegram.bot && <TopicsCard data={data} reload={load} />}
+          {ga}
+        </div>
       </div>
     </>
   );
@@ -305,6 +314,80 @@ function TelegramCard({ data, save, reload }: { data: Resp; save: (p: Record<str
           )}
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Support guruhi: Telegram mavzulari (Topics) — har mijozga alohida mavzu, buyurtma/to‘lovlar o‘z mavzularida */
+function TopicsCard({ data, reload }: { data: Resp; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const t = data.telegram.topics;
+  const group = data.telegram.adminLinked && !!data.telegram.adminChatIsGroup;
+  const ready = t?.items.filter((i) => i.threadId).length ?? 0;
+
+  const setup = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ topics: Topics & { created: string[]; warnings: string[] } }>("/api/admin/telegram/topics", { method: "POST" });
+      toast(r.topics.created.length ? `Mavzular tayyor: ${r.topics.created.length} ta yangi mavzu ochildi` : "Mavzular joyida — hammasi ishlayapti");
+      r.topics.warnings.forEach((w) => toast(w, "error"));
+      reload();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Support guruhi — mavzular"
+      sub="Guruhda «Mavzular» (Topics) yoqilsa: har bir mijozga alohida mavzu ochiladi, buyurtmalar, to‘lovlar va briflar — o‘z mavzularida. Yoqilmasa — hammasi hozirgidek umumiy chatga keladi."
+    >
+      <ol className="flex list-decimal flex-col gap-1.5 pl-5 t-body-s text-ink-2 marker:text-ink-2">
+        <li>
+          Telegramda guruh → <b>Tahrirlash</b> → <b>«Mavzular» (Topics)</b> ni yoqing.
+        </li>
+        <li>
+          Botni guruh <b>admini</b> qiling va huquqlarini yoqing: <b>Mavzularni boshqarish</b> (Manage topics), <b>Xabarlarni qadash</b> (Pin), <b>Xabarlarni o‘chirish</b> (Delete).
+        </li>
+        <li>
+          <b>«Mavzularni sozlash»</b> tugmasini bosing — bot mavzularni o‘zi yaratadi.
+        </li>
+      </ol>
+      <p className="t-body-s text-ink-2">
+        Mijoz mavzusiga yozgan har bir xabaringiz (matn, rasm, ovoz, fayl) mijozga boradi — Reply shart emas. <b>/yopish</b> — suhbatni yopadi, mijoz yana yozsa mavzu o‘zi
+        ochiladi. Doimiy mavzulardagi xabarlar mijozlarga yuborilmaydi.
+      </p>
+      {t?.configured && (
+        <ul className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+          {t.items.map((i) => (
+            <li key={i.key} className="flex min-w-0 items-center gap-2 t-body-s">
+              <span className={i.threadId ? "text-success" : "text-ink-2"}>{i.threadId ? "✓" : "—"}</span>
+              {i.link ? (
+                <a href={i.link} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate text-ink hover:text-maroon hover:underline">
+                  {i.name}
+                </a>
+              ) : (
+                <span className="min-w-0 truncate text-ink-2">{i.name}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {t?.configured ? (
+          <Status ok>
+            Mavzular: {ready}/{t.items.length} · mijoz mavzulari: {t.customers}
+          </Status>
+        ) : (
+          <Status ok={false}>{group ? "Mavzular hali sozlanmagan" : "Avval guruhga ulang (yuqorida «Guruhga ulash»)"}</Status>
+        )}
+        <button type="button" onClick={setup} disabled={busy || !group} className="btn btn-primary btn-sm">
+          {busy ? "Tekshirilmoqda…" : t?.configured ? "Mavzularni tekshirish" : "Mavzularni sozlash"}
+        </button>
+      </div>
     </Card>
   );
 }

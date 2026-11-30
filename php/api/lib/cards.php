@@ -476,7 +476,7 @@ function card_mark_paid(string $orderId, string $provider, ?string $paymentId = 
         notify_user($owner['telegram_id'] ?? null, "✅ To‘lov qabul qilindi. $text");
         $d = card_design_get($o['template_slug']);
         notify_admin(sprintf("💳 To‘lov: %s · %s · %s\nVizitka · %s · %s\n%s\n%s", $o['code'], format_price((int)$o['amount']), strtoupper($provider),
-            $d['name'] ?? $o['template_slug'], $c['full_name'] ?: '—', format_phone($phone), $link));
+            $d['name'] ?? $o['template_slug'], $c['full_name'] ?: '—', format_phone($phone), $link), 'paid');
     } catch (Throwable $e) {
         error_log('[card_mark_paid notify] ' . $e->getMessage());
     }

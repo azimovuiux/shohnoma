@@ -41,27 +41,18 @@ function send_sms(string $phone, string $text): bool
 
 function tg_send(string $chatId, string $text): bool
 {
-    $token = env('TELEGRAM_BOT_TOKEN');
-    if (!$token) {
+    if (!env('TELEGRAM_BOT_TOKEN')) {
         error_log("[telegram→$chatId] $text");
         return true;
     }
-    [$code] = http_post("https://api.telegram.org/bot$token/sendMessage", [
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_POSTFIELDS => json_encode(['chat_id' => $chatId, 'text' => $text, 'disable_web_page_preview' => true], JSON_UNESCAPED_UNICODE),
-    ]);
-    return $code === 200;
+    return tg_api('sendMessage', ['chat_id' => $chatId, 'text' => $text, 'disable_web_page_preview' => true]) !== null;
 }
 /** Telegramga yuborib, xabar id sini qaytaradi (chat javoblarini bog‘lash uchun). Sozlanmagan bo‘lsa — null */
 function tg_send_id(string $chatId, string $text): ?int
 {
-    $token = env('TELEGRAM_BOT_TOKEN');
-    if (!$token || !$chatId) { error_log("[telegram→$chatId] $text"); return null; }
-    [$code, $res] = http_post("https://api.telegram.org/bot$token/sendMessage", [
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
-        CURLOPT_POSTFIELDS => json_encode(['chat_id' => $chatId, 'text' => $text, 'disable_web_page_preview' => true], JSON_UNESCAPED_UNICODE),
-    ]);
-    return $code === 200 ? (int)(json_decode($res, true)['result']['message_id'] ?? 0) ?: null : null;
+    if (!env('TELEGRAM_BOT_TOKEN') || !$chatId) { error_log("[telegram→$chatId] $text"); return null; }
+    $r = tg_api('sendMessage', ['chat_id' => $chatId, 'text' => $text, 'disable_web_page_preview' => true]);
+    return (int)($r['message_id'] ?? 0) ?: null;
 }
 /** Telegram Bot API chaqiruvi (JSON) → natija massivi yoki null */
 function tg_api(string $method, array $params): ?array
@@ -75,6 +66,7 @@ function tg_api(string $method, array $params): ?array
     $d = json_decode($res, true);
     if ($code !== 200 || empty($d['ok'])) {
         $GLOBALS['TG_LAST_ERROR'] = (string)($d['description'] ?? "HTTP $code");
+        $GLOBALS['TG_LAST_PARAMS'] = is_array($d['parameters'] ?? null) ? $d['parameters'] : [];
         error_log("[shohnoma] telegram $method: " . $GLOBALS['TG_LAST_ERROR']);
         return null;
     }
@@ -100,5 +92,13 @@ function tg_bot_username(): ?string
     if ($name) @file_put_contents($cache, $name);
     return $name;
 }
-function notify_admin(string $text): bool { return tg_send(env('TELEGRAM_ADMIN_CHAT_ID') ?? 'admin', $text); }
+/**
+ * Admin guruhga xabar. $topic — mavzu kaliti (lib/tg_topics.php: orders, paid, briefs, …).
+ * Guruhda mavzular sozlangan bo‘lsa — o‘sha mavzuga, aks holda eskicha (umumiy chatga).
+ */
+function notify_admin(string $text, string $topic = '', array $extra = []): bool
+{
+    if ($topic !== '' && function_exists('tg_topics_on') && tg_topics_on()) return tg_topic_send($topic, $text, $extra) !== null;
+    return tg_send(env('TELEGRAM_ADMIN_CHAT_ID') ?? 'admin', $text);
+}
 function notify_user(?string $telegramId, string $text): bool { return $telegramId ? tg_send($telegramId, $text) : false; }

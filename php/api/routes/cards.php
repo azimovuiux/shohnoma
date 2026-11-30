@@ -233,6 +233,9 @@ route('POST', '/c/:slug/lead', function ($p) {
         $msg = trim("📇 Vizitkangizdan yangi murojaat\n$name" . ($company ? " · $company" : '') . "\n$contact" . ($purpose ? "\nMaqsad: $purpose" : '') . ($message ? "\n\n" . mb_substr($message, 0, 500) : '')
             . "\n\n" . site_url() . "/kabinet/v/{$r['order']['id']}/");
         notify_user($owner['telegram_id'] ?? null, $msg);
+        // Support guruhi (mavzular sozlangan bo‘lsa): 🪪 Vizitka arizalari
+        notify_topic('vizitka', "📇 Vizitkadan murojaat: {$c['full_name']} ({$r['order']['code']})\n$name" . ($company ? " · $company" : '') . "\n$contact" . ($purpose ? "\nMaqsad: $purpose" : '')
+            . ($message ? "\n\n" . mb_substr($message, 0, 500) : '') . "\n\n" . site_url() . "/admin/vizitkalar/b/?id={$r['order']['id']}");
     } catch (Throwable $e) {
         error_log('[card lead notify] ' . $e->getMessage());
     }

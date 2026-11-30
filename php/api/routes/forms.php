@@ -15,7 +15,7 @@ route('POST', '/leads', function () {
     $replyVia = isset(REPLY_VIA[$b['replyVia'] ?? '']) ? $b['replyVia'] : 'telegram';
     $ceremony = is_string($b['ceremony'] ?? null) && $b['ceremony'] !== '' ? mb_substr($b['ceremony'], 0, 20) : null;
     q('INSERT INTO leads (id, name, phone, ceremony, message, reply_via) VALUES (?, ?, ?, ?, ?, ?)', [new_id(), $name, $phone, $ceremony, $message, $replyVia]);
-    notify_admin("📩 Yangi xabar (sayt)\n👤 $name\n📞 $phone\n🎉 " . ceremony_label($ceremony) . "\n💬 " . ($message ?: '—') . "\n↩️ Javob: " . REPLY_VIA[$replyVia]);
+    notify_admin("📩 Yangi xabar (sayt)\n👤 $name\n📞 $phone\n🎉 " . ceremony_label($ceremony) . "\n💬 " . ($message ?: '—') . "\n↩️ Javob: " . REPLY_VIA[$replyVia], 'briefs');
     json_out(['ok' => true]);
 });
 
@@ -50,6 +50,6 @@ route('POST', '/briefs', function () {
         new_id(), $ceremony, $date ?: null, $gc, json_encode($arr($d['styles'] ?? [], 10), JSON_UNESCAPED_UNICODE), json_encode($arr($d['colors'] ?? [], 12), JSON_UNESCAPED_UNICODE),
         $ideas ?: null, json_encode($refs), $budget, $name, $phone, $via,
     ]);
-    notify_admin("🎨 Yangi brif: $name · $phone\nByudjet: $budget · Rasmlar: " . count($refs) . "\n" . site_url() . '/admin/briflar/');
+    notify_admin("🎨 Yangi brif: $name · $phone\nByudjet: $budget · Rasmlar: " . count($refs) . "\n" . site_url() . '/admin/briflar/', 'briefs');
     json_out(['ok' => true]);
 });

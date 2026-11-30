@@ -38,5 +38,6 @@ try {
     json_out(['ok' => false, 'error' => $e->getMessage()], $e->status);
 } catch (Throwable $e) {
     error_log('[shohnoma] ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+    if (function_exists('notify_system')) notify_system("Server xatosi (500): $method $path\n" . mb_substr($e->getMessage(), 0, 400) . ' @ ' . basename($e->getFile()) . ':' . $e->getLine(), 'http500:' . $e->getFile() . ':' . $e->getLine());
     json_out(['ok' => false, 'error' => 'Serverda xatolik. Birozdan so‘ng qayta urinib ko‘ring.'], 500);
 }

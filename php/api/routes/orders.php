@@ -125,8 +125,10 @@ route('POST', '/orders/:id/p2p-receipt', function ($p) {
     if (is_paid_status($b['order']['status'])) fail('Buyurtma allaqachon to‘langan', 409);
     $url = save_upload($_FILES['file'] ?? null, 'receipts');
     q("INSERT INTO payments (id, order_id, provider, amount, status, receipt_url) VALUES (?, ?, 'p2p', ?, 'review', ?)", [new_id(), $b['order']['id'], (int)$b['order']['amount'], $url]);
+    $first = q("UPDATE orders SET status = 'p2p_review' WHERE id = ? AND status = 'draft'", [$b['order']['id']])->rowCount() === 1;
     q("UPDATE orders SET status = 'p2p_review' WHERE id = ?", [$b['order']['id']]);
-    notify_admin(sprintf("🧾 Yangi P2P chek: %s · %s\n%s%s\nTasdiqlash: %s/admin/tolovlar/", $b['order']['code'], format_price((int)$b['order']['amount']), site_url(), $url, site_url()));
+    if ($first) order_notify_new($b['order']['id'], 'p2p');
+    notify_admin(sprintf("🧾 Yangi P2P chek: %s · %s\n%s%s\nTasdiqlash: %s/admin/tolovlar/", $b['order']['code'], format_price((int)$b['order']['amount']), site_url(), $url, site_url()), 'pay_requests');
     json_out(['ok' => true]);
 });
 
